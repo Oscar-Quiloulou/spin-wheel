@@ -145,195 +145,245 @@
 </div>
 
 <script>
-  const lecteurYT = document.getElementById('lecteurYT');
-  const video = document.getElementById('monLecteur');
-  const statutChargement = document.getElementById('statutChargement');
-  const texteStatut = document.getElementById('texteStatut');
-  const barreProgres = document.getElementById('barreProgres');
-  const timeline = document.getElementById('timeline');
-  const timelineLue = document.getElementById('timelineLue');
-  const timelineTampon = document.getElementById('timelineTampon');
-  const btnLecture = document.getElementById('btnLecture');
-  const iconeLecture = document.getElementById('iconeLecture');
-  const btnMuet = document.getElementById('btnMuet');
-  const iconeVolume = document.getElementById('iconeVolume');
-  const curseurVolume = document.getElementById('curseurVolume');
-  const affichageTemps = document.getElementById('affichageTemps');
-  const btnPleinEcran = document.getElementById('btnPleinEcran');
-  const boutonsVitesse = document.querySelectorAll('[data-vitesse]');
+/* =========================================================
+   CONFIG MSE — codec de TA vidéo (H.264 High + AAC LC)
+   ========================================================= */
+const MIME = 'video/mp4; codecs="avc1.640028, mp4a.40.2"';
 
-  const ICONE_PLAY = '<path d="M8 5v14l11-7z"/>';
-  const ICONE_PAUSE = '<path d="M6 5h4v14H6zm8 0h4v14h-4z"/>';
-  const ICONE_VOLUME = '<path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3a4.5 4.5 0 0 0-2.5-4.03v8.05A4.47 4.47 0 0 0 16.5 12z"/>';
-  const ICONE_MUET = '<path d="M16.5 12A4.5 4.5 0 0 0 14 7.97v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51A8.796 8.796 0 0 0 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06a8.99 8.99 0 0 0 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4L9.91 6.09 12 8.18V4z"/>';
+/* =========================================================
+   RÉFÉRENCES DOM
+   ========================================================= */
+const lecteurYT = document.getElementById('lecteurYT');
+const video = document.getElementById('monLecteur');
+const statutChargement = document.getElementById('statutChargement');
+const texteStatut = document.getElementById('texteStatut');
+const barreProgres = document.getElementById('barreProgres');
+const timeline = document.getElementById('timeline');
+const timelineLue = document.getElementById('timelineLue');
+const timelineTampon = document.getElementById('timelineTampon');
+const btnLecture = document.getElementById('btnLecture');
+const iconeLecture = document.getElementById('iconeLecture');
+const btnMuet = document.getElementById('btnMuet');
+const iconeVolume = document.getElementById('iconeVolume');
+const curseurVolume = document.getElementById('curseurVolume');
+const affichageTemps = document.getElementById('affichageTemps');
+const btnPleinEcran = document.getElementById('btnPleinEcran');
+const boutonsVitesse = document.querySelectorAll('[data-vitesse]');
 
-  let urlActuelle = null;
+const ICONE_PLAY = '<path d="M8 5v14l11-7z"/>';
+const ICONE_PAUSE = '<path d="M6 5h4v14H6zm8 0h4v14h-4z"/>';
+const ICONE_VOLUME = '<path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3a4.5 4.5 0 0 0-2.5-4.03v8.05A4.47 4.47 0 0 0 16.5 12z"/>';
+const ICONE_MUET = '<path d="M16.5 12A4.5 4.5 0 0 0 14 7.97v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51A8.796 8.796 0 0 0 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06a8.99 8.99 0 0 0 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4L9.91 6.09 12 8.18V4z"/>';
 
-  function formaterTemps(secondes) {
-    if (!Number.isFinite(secondes)) return '0:00';
-    const total = Math.floor(secondes);
-    const h = Math.floor(total / 3600);
-    const m = Math.floor((total % 3600) / 60);
-    const s = String(total % 60).padStart(2, '0');
-    return h > 0
-      ? `${h}:${String(m).padStart(2, '0')}:${s}`
-      : `${m}:${s}`;
+/* =========================================================
+   ÉTAT MSE
+   ========================================================= */
+let mediaSource = null;
+let sourceBuffer = null;
+let initSegment = null;
+let parts = [];
+let indexSuivant = 0;
+let enCours = false;
+let fileAttente = [];
+let aToutCharge = false;
+
+function formaterTemps(sec) {
+  if (!Number.isFinite(sec)) return '0:00';
+  const t = Math.floor(sec), h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60);
+  const s = String(t % 60).padStart(2, '0');
+  return h > 0 ? `${h}:${String(m).padStart(2,'0')}:${s}` : `${m}:${s}`;
+}
+
+/* =========================================================
+   MSE : init + append séquentiel (mémoire ~1 segment)
+   ========================================================= */
+async function initialiserMSE() {
+  if (!window.MediaSource || !MediaSource.isTypeSupported(MIME)) {
+    texteStatut.textContent = '⛔ MSE non supporté ou codec incompatible.';
+    return false;
   }
+  mediaSource = new MediaSource();
+  video.src = URL.createObjectURL(mediaSource);
 
-  function basculerLecture() {
-    if (video.paused) video.play(); else video.pause();
-  }
+  await new Promise(res => mediaSource.addEventListener('sourceopen', res, { once: true }));
 
-  function mettreAJourIconeLecture() {
-    const enLecture = !video.paused && !video.ended;
-    lecteurYT.classList.toggle('en-lecture', enLecture);
-    iconeLecture.innerHTML = enLecture ? ICONE_PAUSE : ICONE_PLAY;
-  }
+  sourceBuffer = mediaSource.addSourceBuffer(MIME);
+  sourceBuffer.mode = 'segments';
 
-  function mettreAJourIconeVolume() {
-    const muet = video.muted || video.volume === 0;
-    iconeVolume.innerHTML = muet ? ICONE_MUET : ICONE_VOLUME;
-  }
+  sourceBuffer.addEventListener('updateend', () => {
+    enCours = false;
+    viderFile();
 
-  function reculer(secondes) {
-    video.currentTime = Math.max(0, video.currentTime - secondes);
-  }
-
-  function avancer(secondes) {
-    if (Number.isFinite(video.duration)) {
-      video.currentTime = Math.min(video.duration, video.currentTime + secondes);
+    if (sourceBuffer.buffered.length) {
+      const fin = sourceBuffer.buffered.end(sourceBuffer.buffered.length - 1);
+      if (video.duration > 0) {
+        timelineTampon.style.width = `${Math.min(100, (fin / video.duration) * 100)}%`;
+      }
     }
-  }
 
-  function changerVitesse(vitesse) {
-    video.playbackRate = vitesse;
-    boutonsVitesse.forEach((btn) => {
-      btn.classList.toggle('actif', Number(btn.dataset.vitesse) === vitesse);
-    });
-  }
-
-  btnLecture.addEventListener('click', basculerLecture);
-  video.addEventListener('click', basculerLecture);
-  video.addEventListener('dblclick', () => btnPleinEcran.click());
-
-  video.addEventListener('play', mettreAJourIconeLecture);
-  video.addEventListener('pause', mettreAJourIconeLecture);
-  video.addEventListener('ended', mettreAJourIconeLecture);
-
-  video.addEventListener('timeupdate', () => {
-    if (Number.isFinite(video.duration) && video.duration > 0) {
-      timelineLue.style.width = `${(video.currentTime / video.duration) * 100}%`;
-    }
-    affichageTemps.textContent =
-      `${formaterTemps(video.currentTime)} / ${formaterTemps(video.duration)}`;
-  });
-
-  video.addEventListener('loadedmetadata', () => {
-    affichageTemps.textContent = `0:00 / ${formaterTemps(video.duration)}`;
-  });
-
-  video.addEventListener('progress', () => {
-    if (video.buffered.length > 0 && Number.isFinite(video.duration) && video.duration > 0) {
-      const fin = video.buffered.end(video.buffered.length - 1);
-      timelineTampon.style.width = `${(fin / video.duration) * 100}%`;
+    if (aToutCharge && fileAttente.length === 0 && !enCours) {
+      try { mediaSource.endOfStream(); } catch {}
     }
   });
 
-  timeline.addEventListener('click', (e) => {
-    if (!Number.isFinite(video.duration) || video.duration <= 0) return;
-    const rect = timeline.getBoundingClientRect();
-    const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
-    video.currentTime = ratio * video.duration;
+  sourceBuffer.addEventListener('error', e => {
+    console.error('SourceBuffer error', e);
+    texteStatut.textContent = 'Erreur de décodage (codec ?).';
   });
 
-  btnMuet.addEventListener('click', () => {
-    video.muted = !video.muted;
-    curseurVolume.value = video.muted ? 0 : video.volume;
-    mettreAJourIconeVolume();
+  return true;
+}
+
+async function chargerManifest() {
+  const res = await fetch('./video_parts/manifest.json');
+  if (!res.ok) throw new Error('manifest.json introuvable');
+  const data = await res.json();
+  if (!Array.isArray(data.parts)) throw new Error('manifest invalide');
+  parts = data.parts;
+  initSegment = data.init || null;
+}
+
+function viderFile() {
+  if (enCours || !sourceBuffer || sourceBuffer.updating) return;
+  if (fileAttente.length === 0) return;
+
+  enCours = true;
+  const buf = fileAttente.shift();
+  try {
+    sourceBuffer.appendBuffer(buf);
+  } catch (e) {
+    console.error('appendBuffer', e);
+    enCours = false;
+  }
+}
+
+async function chargerInit() {
+  if (!initSegment) return;
+  const r = await fetch(`./video_parts/${initSegment}`);
+  if (!r.ok) throw new Error(`init ${initSegment} introuvable`);
+  const buf = await r.arrayBuffer();
+  fileAttente.push(buf);
+  viderFile();
+  await new Promise(res => {
+    const check = () => (sourceBuffer.updating || enCours) ? setTimeout(check, 50) : res();
+    check();
   });
+}
 
-  curseurVolume.addEventListener('input', () => {
-    video.volume = Number(curseurVolume.value);
-    video.muted = video.volume === 0;
-    mettreAJourIconeVolume();
-  });
+async function boucleChargement() {
+  while (indexSuivant < parts.length) {
+    const tailleFile = fileAttente.reduce((s, b) => s + b.byteLength, 0);
+    if (tailleFile > 10 * 1024 * 1024) {
+      await new Promise(r => setTimeout(r, 100));
+      continue;
+    }
 
-  btnPleinEcran.addEventListener('click', () => {
-    if (!document.fullscreenElement) lecteurYT.requestFullscreen();
-    else document.exitFullscreen();
-  });
-
-  /* ============================================================
-     CHARGEMENT OPTIMISÉ — la seule vraie modif
-     ============================================================
-     Avant : 137 × r.arrayBuffer()  → 685 Mo en ArrayBuffer
-             new Blob(buffers)      → +685 Mo (copie)
-             = ~1,4 Go de RAM, risque de crash.
-
-     Après  : 137 × r.blob()        → Blob composé, PAS de copie
-             new Blob(blobs)        → composition paresseuse
-             = ~700 Mo max, pas de doublon.
-
-     Bonus :
-     - concurrence 4 (comme avant, mais bornée)
-     - libération des Blob au fur et à mesure via .stream()
-       → on peut même descendre plus bas si besoin (voir plus bas)
-     ============================================================ */
-  async function chargerVideoDecoupee() {
+    const i = indexSuivant++;
     try {
-      const res = await fetch('./video_parts/manifest.json');
-      if (!res.ok) throw new Error('Impossible de lire ./video_parts/manifest.json');
-      const { parts } = await res.json();
-      if (!Array.isArray(parts) || parts.length === 0) {
-        throw new Error('manifest.json vide ou invalide');
+      const r = await fetch(`./video_parts/${parts[i]}`);
+      if (!r.ok) throw new Error(`Erreur sur ${parts[i]} (${r.status})`);
+      const buf = await r.arrayBuffer();
+      fileAttente.push(buf);
+      viderFile();
+
+      const pct = Math.round((indexSuivant / parts.length) * 100);
+      texteStatut.textContent = `Chargement : ${pct} % (${indexSuivant}/${parts.length})`;
+      barreProgres.style.width = `${pct}%`;
+
+      if (video.paused && sourceBuffer.buffered.length > 0) {
+        const fin = sourceBuffer.buffered.end(sourceBuffer.buffered.length - 1);
+        if (fin > 2) video.play().catch(() => {});
       }
-
-      const blobs = new Array(parts.length);
-      let termines = 0;
-      let suivant = 0;
-
-      async function telechargerMorceau() {
-        while (suivant < parts.length) {
-          const i = suivant++;
-          const r = await fetch(`./video_parts/${parts[i]}`);
-          if (!r.ok) throw new Error(`Erreur sur ${parts[i]} (${r.status})`);
-
-          // ⬇️⬇️⬇️  LA MODIF CLÉ  ⬇️⬇️⬇️
-          // .blob() au lieu de .arrayBuffer() :
-          // les octets restent hors du tas JS, pas de copie dans new Blob().
-          blobs[i] = await r.blob();
-
-          termines++;
-          const pourcent = Math.round((termines / parts.length) * 100);
-          texteStatut.textContent =
-            `Chargement de la vidéo : ${pourcent} % (${termines}/${parts.length})`;
-          barreProgres.style.width = `${pourcent}%`;
-        }
-      }
-
-      // 4 téléchargements en parallèle (borné, comme avant)
-      await Promise.all(
-        Array.from({ length: Math.min(4, parts.length) }, telechargerMorceau)
-      );
-
-      // Composition paresseuse : le navigateur ne recopie PAS les données.
-      const blob = new Blob(blobs, { type: 'video/mp4' });
-
-      // On libère les références aux morceaux individuels
-      for (let i = 0; i < blobs.length; i++) blobs[i] = null;
-
-      if (urlActuelle) URL.revokeObjectURL(urlActuelle);
-      urlActuelle = URL.createObjectURL(blob);
-      video.src = urlActuelle;
-
-      statutChargement.style.display = 'none';
-    } catch (erreur) {
-      texteStatut.textContent = `Erreur de chargement : ${erreur.message}`;
-      console.error(erreur);
+    } catch (e) {
+      texteStatut.textContent = `Erreur ${parts[i]} : ${e.message}`;
+      return;
     }
   }
+  aToutCharge = true;
+  statutChargement.style.display = 'none';
+}
 
-  chargerVideoDecoupee();
+/* =========================================================
+   CONTRÔLES
+   ========================================================= */
+function basculerLecture() {
+  if (video.paused) video.play(); else video.pause();
+}
+function mettreAJourIconeLecture() {
+  const enLecture = !video.paused && !video.ended;
+  lecteurYT.classList.toggle('en-lecture', enLecture);
+  iconeLecture.innerHTML = enLecture ? ICONE_PAUSE : ICONE_PLAY;
+}
+function mettreAJourIconeVolume() {
+  const muet = video.muted || video.volume === 0;
+  iconeVolume.innerHTML = muet ? ICONE_MUET : ICONE_VOLUME;
+}
+function reculer(s) { video.currentTime = Math.max(0, video.currentTime - s); }
+function avancer(s) {
+  if (Number.isFinite(video.duration)) video.currentTime = Math.min(video.duration, video.currentTime + s);
+}
+function changerVitesse(v) {
+  video.playbackRate = v;
+  boutonsVitesse.forEach(b => b.classList.toggle('actif', Number(b.dataset.vitesse) === v));
+}
+
+btnLecture.addEventListener('click', basculerLecture);
+video.addEventListener('click', basculerLecture);
+video.addEventListener('dblclick', () => btnPleinEcran.click());
+video.addEventListener('play', mettreAJourIconeLecture);
+video.addEventListener('pause', mettreAJourIconeLecture);
+video.addEventListener('ended', mettreAJourIconeLecture);
+
+video.addEventListener('timeupdate', () => {
+  if (Number.isFinite(video.duration) && video.duration > 0) {
+    timelineLue.style.width = `${(video.currentTime / video.duration) * 100}%`;
+  }
+  affichageTemps.textContent = `${formaterTemps(video.currentTime)} / ${formaterTemps(video.duration)}`;
+});
+
+video.addEventListener('loadedmetadata', () => {
+  affichageTemps.textContent = `0:00 / ${formaterTemps(video.duration)}`;
+});
+
+timeline.addEventListener('click', e => {
+  if (!Number.isFinite(video.duration)) return;
+  const rect = timeline.getBoundingClientRect();
+  const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+  video.currentTime = ratio * video.duration;
+});
+
+btnMuet.addEventListener('click', () => {
+  video.muted = !video.muted;
+  curseurVolume.value = video.muted ? 0 : video.volume;
+  mettreAJourIconeVolume();
+});
+
+curseurVolume.addEventListener('input', () => {
+  video.volume = Number(curseurVolume.value);
+  video.muted = video.volume === 0;
+  mettreAJourIconeVolume();
+});
+
+btnPleinEcran.addEventListener('click', () => {
+  if (!document.fullscreenElement) lecteurYT.requestFullscreen();
+  else document.exitFullscreen();
+});
+
+/* =========================================================
+   BOOT
+   ========================================================= */
+(async () => {
+  try {
+    if (!(await initialiserMSE())) return;
+    await chargerManifest();
+    texteStatut.textContent = `Chargement : 0 % (0/${parts.length})`;
+    await chargerInit();
+    boucleChargement();
+  } catch (e) {
+    texteStatut.textContent = `Erreur : ${e.message}`;
+    console.error(e);
+  }
+})();
 </script>
 </body>
 </html>
