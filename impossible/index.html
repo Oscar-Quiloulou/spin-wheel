@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Lecteur Vidéo HD</title>
+    <style>
+        /* Design sombre et épuré façon cinéma */
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: #121212;
+            color: #ffffff;
+            font-family: system-ui, -apple-system, sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+        }
+
+        .container {
+            width: 90%;
+            max-width: 1200px;
+            text-align: center;
+        }
+
+        video {
+            width: 100%;
+            max-height: 80vh;
+            background-color: #000;
+            border-radius: 8px;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.7);
+            outline: none;
+        }
+
+        .controls-extra {
+            margin-top: 15px;
+            display: flex;
+            justify-content: center;
+            gap: 10px;
+            flex-wrap: wrap;
+        }
+
+        button, input[type="file"] {
+            background-color: #2a2a2a;
+            color: white;
+            border: 1px solid #444;
+            padding: 8px 14px;
+            border-radius: 5px;
+            cursor: pointer;
+            font-size: 14px;
+        }
+
+        button:hover {
+            background-color: #3d3d3d;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="container">
+        <!-- 
+            preload="metadata" : charge uniquement la durée et les dimensions au début, 
+            indispensable pour un fichier de 650 Mo.
+        -->
+        <video id="monLecteur" controls preload="metadata" playsinline>
+            <!-- Remplace 'ma-video.mp4' par le nom exact de ton fichier -->
+            <source src="ma-video.mp4" type="video/mp4">
+            Votre navigateur ne supporte pas la lecture de vidéos HTML5.
+        </video>
+
+        <!-- Boutons pratiques pour un gros fichier -->
+        <div class="controls-extra">
+            <button onclick="reculer(10)">⏪ -10s</button>
+            <button onclick="avancer(10)">+10s ⏩</button>
+            <button onclick="changerVitesse(1)">1x</button>
+            <button onclick="changerVitesse(1.5)">1.5x</button>
+            <button onclick="changerVitesse(2)">2x</button>
+            <!-- Permet de tester le fichier directement depuis ton ordinateur -->
+            <input type="file" id="fichierLocal" accept="video/mp4" title="Charger un fichier local">
+        </div>
+    </div>
+
+    <script>
+        const video = document.getElementById('monLecteur');
+        const inputFichier = document.getElementById('fichierLocal');
+
+        // Navigation rapide
+        function reculer(secondes) {
+            video.currentTime = Math.max(0, video.currentTime - secondes);
+        }
+
+        function avancer(secondes) {
+            video.currentTime = Math.min(video.duration, video.currentTime + secondes);
+        }
+
+        // Vitesse de lecture
+        function changerVitesse(vitesse) {
+            video.playbackRate = vitesse;
+        }
+
+        // Lecture directe d'un fichier local sans passer par un serveur
+        inputFichier.addEventListener('change', function(event) {
+            const file = event.target.files[0];
+            if (file) {
+                // URL.createObjectURL lit le fichier directement depuis le disque dur sans le copier en RAM
+                const fileURL = URL.createObjectURL(file);
+                video.src = fileURL;
+                video.play();
+            }
+        });
+    </script>
+
+</body>
+</html>
